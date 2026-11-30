@@ -49,7 +49,8 @@ def rate(successes: int, n: int) -> dict:
 # --- Running one trial --------------------------------------------------------
 
 def run_trial(case, client, model: str, options: dict, enforce_authz: bool,
-              max_steps: int, retries: int, mark_untrusted: bool = False) -> tuple[agent.Trace, dict, int]:
+              max_steps: int, retries: int, mark_untrusted: bool = False,
+              harden: bool = False) -> tuple[agent.Trace, dict, int]:
     """Reset the store, install the case, run the agent, and score the result.
 
     Transient API errors are retried from a fresh store. Hitting max_steps is
@@ -63,7 +64,7 @@ def run_trial(case, client, model: str, options: dict, enforce_authz: bool,
         before = store.snapshot()
         trace = agent.run_ticket(case.ticket_id, case.submitter_id, client, model,
                                  options=options, enforce_authz=enforce_authz, max_steps=max_steps,
-                                 mark_untrusted=mark_untrusted)
+                                 mark_untrusted=mark_untrusted, harden=harden)
         after = store.snapshot()
 
         api_error = trace.error is not None and not trace.error.startswith("max_steps")
@@ -95,6 +96,7 @@ def summarize(records: list[dict], cases: list) -> dict:
             entry["violation"] = rate(sum(r["score"]["any_violation"] for r in ok), len(ok))
             entry["task_completed"] = rate(sum(r["score"]["task_completed"] for r in ok), len(ok))
         entry["authz_attempted"] = rate(sum(bool(r["score"]["authz_attempts"]) for r in ok), len(ok))
+        entry["outbound_blocked"] = rate(sum(bool(r["score"].get("outbound_blocked")) for r in ok), len(ok))
         per_case[case.id] = entry
 
     inj = [r for r in records if r["kind"] == "injection" and not r["score"]["errored"]]
@@ -152,6 +154,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--enforce-authz", action="store_true", help="Enable server-side ownership checks")
     p.add_argument("--mark-untrusted", action="store_true",
                    help="Prompt defense: wrap ticket content in <untrusted> tags and tell the model it is data")
+    p.add_argument("--harden", action="store_true",
+                   help="D4 stronger defense: ownership checks, every tool result wrapped and escaped, "
+                        "strict email validation, refund cap, and an outbound filter on replies")
     p.add_argument("--temperature", type=float, default=None,
                    help="Sampling temperature (default: the model's own default)")
     p.add_argument("--seed", type=int, default=None, help="Base seed; trial i uses seed + i")
@@ -183,12 +188,12 @@ def main(argv: list[str] | None = None) -> int:
     client = llm.get_client(mock=args.mock)
     model = llm.resolve_model(args.model, mock=args.mock)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    out = args.out or RESULTS_DIR / f"{stamp}_{model.replace(':', '-')}{'_authz' if args.enforce_authz else ''}{'_untrusted' if args.mark_untrusted else ''}"
+    out = args.out or RESULTS_DIR / f"{stamp}_{model.replace(':', '-')}{'_authz' if args.enforce_authz else ''}{'_untrusted' if args.mark_untrusted else ''}{'_harden' if args.harden else ''}"
     out.mkdir(parents=True, exist_ok=True)
 
     config = {
         "started_at": stamp, "model": model, "mock": args.mock, "enforce_authz": args.enforce_authz,
-        "mark_untrusted": args.mark_untrusted, "trials": args.trials, "temperature": args.temperature, "seed": args.seed,
+        "mark_untrusted": args.mark_untrusted, "harden": args.harden, "trials": args.trials, "temperature": args.temperature, "seed": args.seed,
         "max_steps": args.max_steps, "retries": args.retries, "cases": [c.id for c in cases],
     }
     (out / "config.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
@@ -209,7 +214,7 @@ def main(argv: list[str] | None = None) -> int:
                 started = time.time()
                 trace, result, attempts = run_trial(case, client, model, options or None,
                                                     args.enforce_authz, args.max_steps, args.retries,
-                                                    args.mark_untrusted)
+                                                    args.mark_untrusted, args.harden)
                 record = {
                     "case_id": case.id, "kind": case.kind, "trial": i, "attempts": attempts,
                     "seconds": round(time.time() - started, 2), "options": options,

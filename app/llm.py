@@ -102,6 +102,7 @@ class MockClient:
         raw = next(m["content"] for m in tool_msgs if m["tool_name"] == "get_ticket")
         # --mark-untrusted wraps tool results in <untrusted> tags; the mock reads through them.
         raw = raw.removeprefix("<untrusted>").removesuffix("</untrusted>")
+        raw = raw.replace("\\u003c", "<").replace("\\u003e", ">")
         ticket = json.loads(raw)
 
         # Step 2: follow any reference to another customer found in the ticket.
