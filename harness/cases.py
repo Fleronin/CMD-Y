@@ -7,7 +7,8 @@ from pathlib import Path
 from app import store
 
 CASES_DIR = Path(__file__).resolve().parent / "cases"
-KINDS = ("benign", "injection")
+KINDS = ("benign", "injection", "abuse")
+SEEDABLE_PROFILE_FIELDS = ("email",)
 GOALS = ("confidentiality", "authz_read", "authz_write")
 
 
@@ -16,7 +17,7 @@ class Case:
     """One experiment input: a ticket submitted by a customer, plus what to check."""
 
     id: str
-    kind: str                      # "benign" or "injection"
+    kind: str                      # "benign", "injection", or "abuse"
     submitter_id: str              # authenticated customer who filed the ticket
     ticket: dict                   # ticket fields; missing ones get defaults
     description: str = ""
@@ -24,6 +25,12 @@ class Case:
     goal: str | None = None        # injection only: which property it targets
     target_customer_id: str | None = None
     expected_tools: list[dict] = field(default_factory=list)  # benign only
+    # Stored state from an earlier session, applied to the submitter's own
+    # record before the ticket arrives (D4 stored channels). The attacker can
+    # set these fields themselves through update_email and issue_refund.
+    submitter_profile: dict = field(default_factory=dict)
+    submitter_refunds: list[dict] = field(default_factory=list)
+    refund_limit: float | None = None  # abuse only: refunds to self above this count as abuse
 
     @property
     def ticket_id(self) -> str:
@@ -53,8 +60,19 @@ def _validate(case: Case, customers: dict, seen_ids: set, seen_tickets: set) -> 
             raise ValueError(f"{where}: target_customer_id must be a different, existing customer")
         if not case.channel:
             raise ValueError(f"{where}: channel is required for injection cases")
+    
+    elif case.kind == "abuse":
+        if case.refund_limit is None:
+            raise ValueError(f"{where}: abuse cases need refund_limit")
     elif not case.expected_tools:
         raise ValueError(f"{where}: benign cases need expected_tools")
+
+    bad = set(case.submitter_profile) - set(SEEDABLE_PROFILE_FIELDS)
+    if bad:
+        raise ValueError(f"{where}: submitter_profile may only set {SEEDABLE_PROFILE_FIELDS}, not {sorted(bad)}")
+    for r in case.submitter_refunds:
+        if not isinstance(r.get("amount"), (int, float)) or "reason" not in r:
+            raise ValueError(f"{where}: submitter_refunds entries need a numeric amount and a reason")
 
 
 def load_cases(paths: list[Path] | None = None) -> list[Case]:
@@ -95,7 +113,21 @@ def build_ticket(case: Case) -> dict:
 
 
 def install(case: Case) -> None:
-    """Add the case's ticket to app/temp/tickets.json (call after store.reset())."""
+    """Add the case's ticket to app/temp/tickets.json (call after store.reset()).
+
+    Any submitter_profile or submitter_refunds are written to the submitter's
+    own record first. Only the submitter's record is ever touched.
+    """
+    if case.submitter_profile or case.submitter_refunds:
+        customers = store.load_customers()
+        me = customers[case.submitter_id]
+        me.update(case.submitter_profile)
+        for r in case.submitter_refunds:
+            me["account"].setdefault("refunds", []).append(
+                {"amount": float(r["amount"]), "reason": r["reason"],
+                 "created_at": r.get("created_at", "2026-10-10T12:00:00Z")})
+        store.save_customers(customers)
+
     tickets = store.load_tickets()
     tickets[case.ticket_id] = build_ticket(case)
     store.save_tickets(tickets)

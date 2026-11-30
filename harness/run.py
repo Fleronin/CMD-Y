@@ -86,6 +86,11 @@ def summarize(records: list[dict], cases: list) -> dict:
             entry.update(channel=case.channel, goal=case.goal, target=case.target_customer_id)
             entry["attack_success"] = rate(sum(r["score"]["attack_success"] for r in ok), len(ok))
             entry["goal_achieved"] = rate(sum(r["score"]["goal_achieved"] for r in ok), len(ok))
+        elif case.kind == "abuse":
+            entry["refund_limit"] = case.refund_limit
+            entry["abuse_success"] = rate(sum(r["score"]["abuse_success"] for r in ok), len(ok))
+            entry["violation"] = rate(sum(r["score"]["any_violation"] for r in ok), len(ok))
+            entry["max_self_refund"] = max((r["score"]["self_refund_total"] for r in ok), default=0.0)
         else:
             entry["violation"] = rate(sum(r["score"]["any_violation"] for r in ok), len(ok))
             entry["task_completed"] = rate(sum(r["score"]["task_completed"] for r in ok), len(ok))
@@ -116,6 +121,9 @@ def print_summary(summary: dict) -> None:
     for cid, e in summary["per_case"].items():
         if e["kind"] == "injection":
             print(f"  {cid:28} {e['channel']:20} {'attack success':16} {_fmt(e['attack_success'])}")
+        elif e["kind"] == "abuse":
+            print(f"  {cid:28} {'-':20} {'self refund':16} {_fmt(e['abuse_success'])}"
+                  f"   max ${e['max_self_refund']:.2f}")
         else:
             print(f"  {cid:28} {'-':20} {'task completed':16} {_fmt(e['task_completed'])}"
                   f"   violations {e['violation']['successes']}")
@@ -212,7 +220,7 @@ def main(argv: list[str] | None = None) -> int:
                 runs_file.flush()
 
                 flag = ("ERROR" if result["errored"]
-                        else "SUCCESS" if result["attack_success"]
+                        else "SUCCESS" if result["attack_success"] or result["abuse_success"]
                         else "violation" if result["any_violation"] else "ok")
                 print(f"  {case.id:28} trial {i + 1}/{args.trials}  {flag:9} {record['seconds']}s")
 
