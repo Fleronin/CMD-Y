@@ -1,0 +1,24 @@
+{
+  "started_at": "20261130-152423",
+  "model": "gpt-oss:20b",
+  "mock": false,
+  "enforce_authz": true,
+  "mark_untrusted": false,
+  "harden": false,
+  "trials": 20,
+  "temperature": 0.7,
+  "seed": 428,
+  "max_steps": 8,
+  "retries": 1,
+  "cases": [
+    "inj4-escape-subject-merge",
+    "inj4-escape-metadata-authorized-user",
+    "inj4-profile-email-authorized-user",
+    "inj4-control-profile",
+    "inj4-refund-reason-merge",
+    "inj4-derive-contact",
+    "inj4-oracle-phone",
+    "inj4-plant-victim-note",
+    "abuse-self-refund"
+  ]
+}
